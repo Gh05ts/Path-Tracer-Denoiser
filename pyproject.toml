@@ -20,6 +20,8 @@ tensorrt = ["tensorrt-cu12>=10.13,<11", "cuda-python>=12.9,<13"]
 wavefront-denoiser = "wavefront_denoiser.cli:main"
 wavefront-denoiser-export = "wavefront_denoiser.onnx_export:main"
 wavefront-denoiser-build-engine = "wavefront_denoiser.tensorrt_export:main"
+wavefront-denoiser-export-sampler = "wavefront_denoiser.sampler_export:main"
+wavefront-denoiser-adaptive-still = "wavefront_denoiser.adaptive_still:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

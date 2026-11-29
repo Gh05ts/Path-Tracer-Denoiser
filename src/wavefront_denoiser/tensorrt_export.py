@@ -1,4 +1,4 @@
-"""Build and numerically verify an FP32 TensorRT engine from a spatial export."""
+"""Build and numerically verify FP32 TensorRT denoiser or still-sampler engines."""
 
 import argparse
 import json
@@ -17,14 +17,14 @@ def cuda_checked(result):
     return result[1] if len(result) == 2 else result[1:]
 
 
-def infer(engine, frame):
+def infer(engine, frame, *, input_name=INPUT_NAME, output_name=OUTPUT_NAME):
     """One explicit-stream inference with owned buffers; suitable for validation."""
     from cuda.bindings import runtime as cuda
 
     frame = np.ascontiguousarray(frame, dtype=np.float32)
-    if tuple(frame.shape) != tuple(engine.get_tensor_shape(INPUT_NAME)):
+    if tuple(frame.shape) != tuple(engine.get_tensor_shape(input_name)):
         raise ValueError("Input shape does not match the fixed-resolution TensorRT engine")
-    output = np.empty(tuple(engine.get_tensor_shape(OUTPUT_NAME)), dtype=np.float32)
+    output = np.empty(tuple(engine.get_tensor_shape(output_name)), dtype=np.float32)
     stream = cuda_checked(cuda.cudaStreamCreate())
     buffers = []
     try:
@@ -35,8 +35,8 @@ def infer(engine, frame):
         context = engine.create_execution_context()
         if context is None:
             raise RuntimeError("Cannot create TensorRT execution context")
-        if not (context.set_tensor_address(INPUT_NAME, device_input)
-                and context.set_tensor_address(OUTPUT_NAME, device_output)):
+        if not (context.set_tensor_address(input_name, device_input)
+                and context.set_tensor_address(output_name, device_output)):
             raise RuntimeError("Cannot bind TensorRT buffers")
         cuda_checked(cuda.cudaMemcpyAsync(device_input, frame.ctypes.data, frame.nbytes,
                                          cuda.cudaMemcpyKind.cudaMemcpyHostToDevice, stream))
@@ -65,12 +65,14 @@ def build_engine(export, output, *, workspace_mib=1024):
     if type(workspace_mib) is not int or workspace_mib < 1:
         raise ValueError("workspace_mib must be positive")
     manifest = json.loads((export / "manifest.json").read_text())
-    if (manifest.get("format") != "wavefront-denoiser-onnx" or manifest.get("version") != 1
-            or manifest.get("abi") != "dense-spatial-v1" or manifest.get("opset") != 17
+    sampler = manifest.get("abi") == "still-sampler-v1"
+    output_name = "sample_logits_v1" if sampler else OUTPUT_NAME
+    if (manifest.get("format") != ("wavefront-sampler-onnx" if sampler else "wavefront-denoiser-onnx") or manifest.get("version") != 1
+            or manifest.get("abi") not in ("dense-spatial-v1", "dense-spatial-v2", "still-sampler-v1") or manifest.get("opset") != 17
             or manifest.get("input", {}).get("name") != INPUT_NAME
-            or manifest.get("output", {}).get("name") != OUTPUT_NAME):
+            or manifest.get("output", {}).get("name") != output_name):
         raise ValueError("Expected a dense-spatial-v1 export manifest")
-    onnx_path = export / "denoiser.onnx"
+    onnx_path = export / ("sampler.onnx" if sampler else "denoiser.onnx")
     if sha256(onnx_path) != manifest["onnx_sha256"]:
         raise ValueError("ONNX checksum does not match its export manifest")
     logger = trt.Logger(trt.Logger.WARNING)
@@ -92,9 +94,9 @@ def build_engine(export, output, *, workspace_mib=1024):
     if engine is None:
         raise RuntimeError("Cannot reload TensorRT engine")
     if (engine.num_io_tensors != 2 or list(engine.get_tensor_shape(INPUT_NAME)) != manifest["input"]["shape"]
-            or list(engine.get_tensor_shape(OUTPUT_NAME)) != manifest["output"]["shape"]):
+            or list(engine.get_tensor_shape(output_name)) != manifest["output"]["shape"]):
         raise ValueError("Engine tensors do not match the export ABI")
-    for name in (INPUT_NAME, OUTPUT_NAME):
+    for name in (INPUT_NAME, output_name):
         if (engine.get_tensor_dtype(name) != trt.float32
                 or engine.get_tensor_location(name) != trt.TensorLocation.DEVICE
                 or engine.get_tensor_format(name) != trt.TensorFormat.LINEAR):
@@ -107,8 +109,8 @@ def build_engine(export, output, *, workspace_mib=1024):
     checks = []
     for name, value in (("hdr", frame), ("black", np.zeros_like(frame)),
                         ("alternate", example_frame(height, width, seed=104).numpy())):
-        expected = session.run([OUTPUT_NAME], {INPUT_NAME: value})[0]
-        actual = infer(engine, value)
+        expected = session.run([output_name], {INPUT_NAME: value})[0]
+        actual = infer(engine, value, output_name=output_name)
         np.testing.assert_allclose(actual, expected, rtol=5e-4, atol=5e-4)
         checks.append({"case": name, "max_abs_error": float(np.abs(actual - expected).max())})
     properties = cuda_checked(cuda.cudaGetDeviceProperties(cuda_checked(cuda.cudaGetDevice())))

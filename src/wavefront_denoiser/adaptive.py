@@ -144,6 +144,10 @@ class AdaptiveSampler(nn.Module):
     def predict_logits(self, guides: Mapping[str, torch.Tensor], history: torch.Tensor, *,
                        history_available: torch.Tensor | None = None, history_backend="grid_sample") -> torch.Tensor:
         features = self.features(guides, history, history_available=history_available,history_backend=history_backend)
+        return self.logits_from_features(features)
+
+    def logits_from_features(self, features: torch.Tensor) -> torch.Tensor:
+        """Shared network trunk; exported still inference supplies identity-warp features."""
         h, w = features.shape[-2:]
         levels = [self.encoder0(F.pad(features, (0, (-w) % 32, 0, (-h) % 32), mode="replicate"))]
         for block in self.down:

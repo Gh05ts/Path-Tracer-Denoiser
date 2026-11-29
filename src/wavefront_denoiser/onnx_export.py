@@ -98,7 +98,7 @@ def example_frame(height, width, seed=73):
 
 
 @torch.inference_mode()
-def export_spatial(checkpoint, output, *, width, height):
+def export_spatial(checkpoint, output, *, width, height, dense_positive=False):
     """Publish ONNX + ABI manifest only after structural and numerical checks."""
     if any(type(v) is not int or not 1 <= v <= 0x7FFFFFFF for v in (width, height)):
         raise ValueError("width and height must be positive int32 dimensions")
@@ -110,6 +110,8 @@ def export_spatial(checkpoint, output, *, width, height):
     import onnxruntime as ort
 
     model, payload = load_spatial(checkpoint)
+    if dense_positive and getattr(model.denoiser, "reconstruction_version", "pixel_mean_v2") != "pixel_mean_v2":
+        raise ValueError("Dense nonuniform inference requires pixel_mean_v2 reconstruction")
     frame = example_frame(height, width)
     output.parent.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=output.name + ".partial-", dir=output.parent))
@@ -124,7 +126,8 @@ def export_spatial(checkpoint, output, *, width, height):
                               dynamo=False, external_data=False)
         graph = onnx.load(path)
         graph.producer_name = "wavefront-denoiser-export"
-        onnx.helper.set_model_props(graph, {"wavefront.abi": "dense-spatial-v1",
+        abi = "dense-spatial-v2" if dense_positive else "dense-spatial-v1"
+        onnx.helper.set_model_props(graph, {"wavefront.abi": abi,
                                            "wavefront.checkpoint_sha256": sha256(checkpoint)})
         onnx.checker.check_model(graph, full_check=True)
         onnx.save(graph, path)
@@ -141,7 +144,7 @@ def export_spatial(checkpoint, output, *, width, height):
             np.testing.assert_allclose(actual, expected, rtol=3e-4, atol=3e-4)
             checks.append({"case": name, "max_abs_error": float(np.abs(actual - expected).max())})
         manifest = {"format": "wavefront-denoiser-onnx", "version": 1,
-                    "abi": "dense-spatial-v1", "mode": "spatial_fallback",
+                    "abi": abi, "mode": "spatial_fallback",
                     "checkpoint_sha256": sha256(checkpoint),
                     "checkpoint_architecture": payload["architecture"],
                     "epoch": payload["epoch"], "opset": 17,
@@ -150,7 +153,7 @@ def export_spatial(checkpoint, output, *, width, height):
                               "shape": [1, 10, height, width], "channels": CHANNELS},
                     "output": {"name": OUTPUT_NAME, "dtype": "float32", "layout": "NCHW",
                                "shape": [1, 3, height, width], "color_space": "linear_scene_referred_rgb"},
-                    "requirements": {"sampling": "dense_uniform", "history": False,
+                    "requirements": {"sampling": "dense_positive_pixel_means" if dense_positive else "dense_uniform", "history": False,
                                      "albedo": "linear_rgb", "normal": "signed_world_space",
                                      "depth": "camera_forward_distance"},
                     "verification": {"backend": "onnxruntime_cpu", "rtol": 3e-4,
@@ -172,12 +175,14 @@ def main():
     parser.add_argument("--width", type=int, required=True)
     parser.add_argument("--height", type=int, required=True)
     parser.add_argument("--threads", type=int, default=4)
+    parser.add_argument("--dense-positive", action="store_true", help="Allow dense nonuniform pixel means (pixel_mean_v2 only)")
     args = parser.parse_args()
     if args.threads < 1:
         parser.error("--threads must be positive")
     torch.set_num_threads(args.threads)
     try:
-        manifest = export_spatial(args.checkpoint, args.output, width=args.width, height=args.height)
+        manifest = export_spatial(args.checkpoint, args.output, width=args.width, height=args.height,
+                                  dense_positive=args.dense_positive)
     except (ValueError, OSError) as error:
         parser.exit(1, f"Export failed: {error}\n")
     print(json.dumps({"output": str(args.output), "verification": manifest["verification"]}, indent=2))
