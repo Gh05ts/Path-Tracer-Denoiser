@@ -140,6 +140,16 @@ class AdaptiveNTASADDenoiser(nn.Module):
             valid = torch.zeros_like(counts, dtype=torch.bool)
         else:
             warped, valid = self._warp(history, buffers, rgb, backend=self.history_backend)
+        return self.reconstruct_prewarped(buffers,current,warped,valid)
+
+    def reconstruct_prewarped(self,buffers,current,warped,valid):
+        """Shared reconstruction after history reprojection (renderer export seam).
+
+        Current/history radiance is gamma/log encoded; guides retain native units.
+        Callers must supply the same dense/sparse availability contract as _step.
+        """
+        counts=buffers["sample_count"]
+        rgb=buffers["radiance"]
         motion = torch.where(torch.isfinite(buffers["motion"]), buffers["motion"], 0)
         features = torch.cat((current, buffers["albedo"], buffers["normal"], buffers["depth"], motion, warped), dim=1)
         h, w = rgb.shape[-2:]

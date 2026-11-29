@@ -2,7 +2,17 @@
 > [Compare checkpoints, select weights and restore them from R2](docs/checkpoint-selection-and-r2-use.md).
 > [Post-run crops, native images and GIFs](docs/post-run-presentation.md) use R2 data and exported model weights.
 > [RTX 3090 preview instructions](RTX3090_INFERENCE.md): export the best so far, select scenes, and keep downloads separate from comparisons, crops and blue sample maps.
-> [ONNX export and TensorRT renderer integration](../Wavefront-Path-Tracer/docs/MODEL_INTEGRATION.md) provide spatial inference and experimental pilot-guided tile or pixel adaptive still rendering through a shared sampling-plan abstraction.
+> [ONNX export and TensorRT renderer integration](../Wavefront-Path-Tracer/docs/MODEL_INTEGRATION.md) provide the native full-model `--denoise` (4 x 2), `--denoise-mid` (4 x 4), and `--denoise-high` (8 x 4) presets. Per-pixel adaptive allocation and temporal reconstruction run together without separate one-SPP pilots; distributed workers receive frozen count maps and continue across passes automatically.
+
+Prepare matching temporal engines with `wavefront_denoiser.model_bundle` for
+the renderer's `models/ntasad/WIDTHxHEIGHT` directory. The native presets need
+TensorRT/GPU support; Python orchestrates export and packaging only.
+
+For diagnostic fixed-camera tests, `wavefront_denoiser.temporal_sequence --progressive-still`
+uses previous reconstructed history and static guides to allocate each whole
+pass without a separate one-SPP pilot. Repeat the same camera in the sequence;
+the first pass initializes history and the last pass is published as `final.png`.
+Intermediate HDR/checkpoint state is retained for resume and inspection.
 
 # Wavefront denoiser
 

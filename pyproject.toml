@@ -22,6 +22,9 @@ wavefront-denoiser-export = "wavefront_denoiser.onnx_export:main"
 wavefront-denoiser-build-engine = "wavefront_denoiser.tensorrt_export:main"
 wavefront-denoiser-export-sampler = "wavefront_denoiser.sampler_export:main"
 wavefront-denoiser-adaptive-still = "wavefront_denoiser.adaptive_still:main"
+wavefront-denoiser-export-temporal = "wavefront_denoiser.temporal_export:main"
+wavefront-denoiser-temporal-sequence = "wavefront_denoiser.temporal_sequence:main"
+wavefront-denoiser-model-bundle = "wavefront_denoiser.model_bundle:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

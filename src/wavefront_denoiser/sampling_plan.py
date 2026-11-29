@@ -98,6 +98,6 @@ def read_count_map(plan,path):
     if len(data) != 16+4*width*height or struct.unpack("<8sII",data[:16]) != (b"PTSAMP2\0",width,height):
         raise ValueError("Invalid sample-count map")
     counts=np.frombuffer(data,dtype="<u4",offset=16).reshape(height,width).copy()
-    if counts.min() < plan["pilot_spp"] or counts.max() > plan["max_spp"] or int(counts.sum()) != plan["actual_paths"]:
+    if counts.min() < max(1,plan["pilot_spp"]) or counts.max() > plan["max_spp"] or int(counts.sum()) != plan["actual_paths"]:
         raise ValueError("Invalid sample-count budget")
     return counts

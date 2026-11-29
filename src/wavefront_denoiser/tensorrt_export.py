@@ -65,11 +65,13 @@ def build_engine(export, output, *, workspace_mib=1024):
     if type(workspace_mib) is not int or workspace_mib < 1:
         raise ValueError("workspace_mib must be positive")
     manifest = json.loads((export / "manifest.json").read_text())
-    sampler = manifest.get("abi") == "still-sampler-v1"
+    sampler = manifest.get("abi") in ("still-sampler-v1","temporal-sampler-v1")
+    temporal = manifest.get("abi") in ("dense-temporal-v1","temporal-sampler-v1")
+    input_name = "frame_temporal_v1" if temporal else INPUT_NAME
     output_name = "sample_logits_v1" if sampler else OUTPUT_NAME
     if (manifest.get("format") != ("wavefront-sampler-onnx" if sampler else "wavefront-denoiser-onnx") or manifest.get("version") != 1
-            or manifest.get("abi") not in ("dense-spatial-v1", "dense-spatial-v2", "still-sampler-v1") or manifest.get("opset") != 17
-            or manifest.get("input", {}).get("name") != INPUT_NAME
+            or manifest.get("abi") not in ("dense-spatial-v1", "dense-spatial-v2", "still-sampler-v1", "dense-temporal-v1", "temporal-sampler-v1") or manifest.get("opset") != 17
+            or manifest.get("input", {}).get("name") != input_name
             or manifest.get("output", {}).get("name") != output_name):
         raise ValueError("Expected a dense-spatial-v1 export manifest")
     onnx_path = export / ("sampler.onnx" if sampler else "denoiser.onnx")
@@ -93,10 +95,10 @@ def build_engine(export, output, *, workspace_mib=1024):
     engine = runtime.deserialize_cuda_engine(plan)
     if engine is None:
         raise RuntimeError("Cannot reload TensorRT engine")
-    if (engine.num_io_tensors != 2 or list(engine.get_tensor_shape(INPUT_NAME)) != manifest["input"]["shape"]
+    if (engine.num_io_tensors != 2 or list(engine.get_tensor_shape(input_name)) != manifest["input"]["shape"]
             or list(engine.get_tensor_shape(output_name)) != manifest["output"]["shape"]):
         raise ValueError("Engine tensors do not match the export ABI")
-    for name in (INPUT_NAME, output_name):
+    for name in (input_name, output_name):
         if (engine.get_tensor_dtype(name) != trt.float32
                 or engine.get_tensor_location(name) != trt.TensorLocation.DEVICE
                 or engine.get_tensor_format(name) != trt.TensorFormat.LINEAR):
@@ -105,12 +107,16 @@ def build_engine(export, output, *, workspace_mib=1024):
     options.intra_op_num_threads = 4
     session = ort.InferenceSession(str(onnx_path), sess_options=options, providers=["CPUExecutionProvider"])
     height, width = manifest["input"]["shape"][-2:]
-    frame = example_frame(height, width).numpy()
+    if temporal:
+        from .temporal_export import example_temporal_frame
+        example = example_temporal_frame
+    else: example = example_frame
+    frame = example(height, width).numpy()
     checks = []
     for name, value in (("hdr", frame), ("black", np.zeros_like(frame)),
-                        ("alternate", example_frame(height, width, seed=104).numpy())):
-        expected = session.run([output_name], {INPUT_NAME: value})[0]
-        actual = infer(engine, value, output_name=output_name)
+                        ("alternate", example(height, width, seed=104).numpy())):
+        expected = session.run([output_name], {input_name: value})[0]
+        actual = infer(engine, value, input_name=input_name, output_name=output_name)
         np.testing.assert_allclose(actual, expected, rtol=5e-4, atol=5e-4)
         checks.append({"case": name, "max_abs_error": float(np.abs(actual - expected).max())})
     properties = cuda_checked(cuda.cudaGetDeviceProperties(cuda_checked(cuda.cudaGetDevice())))
